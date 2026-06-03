@@ -9,6 +9,7 @@ import { ScoreSubmitModal } from '@/components/game/score-submit-modal'
 import { LeaderboardModal } from '@/components/game/leaderboard-modal'
 import { CustomizeModal } from '@/components/game/customize-modal'
 import { MobileControls, RotateDeviceModal, useMobileDetection } from '@/components/game/mobile-controls'
+import { GameChat } from '@/components/game/game-chat'
 import { useGameEngine } from '@/components/game/game-engine'
 
 export default function MemeRoomsGame() {
@@ -26,6 +27,8 @@ export default function MemeRoomsGame() {
   const [showLeaderboard, setShowLeaderboard] = useState(false)
   const [showCustomize, setShowCustomize] = useState(false)
   const [customSettings, setCustomSettings] = useState<CustomEntitySettings>(DEFAULT_CUSTOM_ENTITY_SETTINGS)
+  const [currentEventName, setCurrentEventName] = useState<string | null>(null)
+  const [isChatOpen, setIsChatOpen] = useState(false)
 
   const { isMobile, isPortrait } = useMobileDetection()
 
@@ -57,6 +60,7 @@ export default function MemeRoomsGame() {
     onHealthChange: setHealth,
     onPlayerStateChange: setPlayerState,
     onGameOver: handleGameOver,
+    onEventChange: setCurrentEventName,
     customEntitySettings: customSettings, // Pass custom settings to game engine
   })
 
@@ -205,6 +209,7 @@ export default function MemeRoomsGame() {
               mode={mode}
               bhopMultiplier={playerState.bhopMultiplier}
               isPaused={isPaused}
+              eventName={currentEventName}
               onPause={handlePause}
               onResume={handleResume}
               onQuit={handleQuit}
@@ -216,6 +221,15 @@ export default function MemeRoomsGame() {
             <MobileControls
               onJoystickMove={setJoystickInput}
               onJump={setMobileJump}
+            />
+          )}
+
+          {/* Global Chat */}
+          {gameState === 'playing' && (
+            <GameChat
+              mode={mode}
+              isOpen={isChatOpen}
+              onToggle={() => setIsChatOpen(!isChatOpen)}
             />
           )}
 

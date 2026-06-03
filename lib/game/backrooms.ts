@@ -1,25 +1,52 @@
 import * as THREE from 'three'
 import { GameModeConfig } from './types'
 
-// Much larger room dimensions for less cramped feel
-const ROOM_SIZE = 16
-const WALL_HEIGHT = 5.5  // Much higher ceilings
-const CORRIDOR_WIDTH = 6
-const LIGHT_SPACING = 12  // More frequent lights
+// Room cluster configuration
+const WALL_HEIGHT = 5.5
+const DOORWAY_WIDTH = 3.5
+const LIGHT_SPACING = 10
+
+// Room template sizes
+type RoomSize = 'small' | 'medium' | 'large'
+interface RoomTemplate {
+  size: RoomSize
+  width: number
+  depth: number
+  doorways: number // max doorways
+}
+
+const ROOM_TEMPLATES: Record<RoomSize, RoomTemplate> = {
+  small: { size: 'small', width: 8, depth: 8, doorways: 2 },
+  medium: { size: 'medium', width: 12, depth: 12, doorways: 3 },
+  large: { size: 'large', width: 16, depth: 16, doorways: 4 }
+}
+
+interface Room {
+  id: string
+  x: number
+  z: number
+  width: number
+  depth: number
+  doorways: { side: 'north' | 'south' | 'east' | 'west', position: number }[]
+  hasColumn: boolean
+}
 
 export class BackroomsGenerator {
   private scene: THREE.Scene
   private config: GameModeConfig
   private generatedChunks: Set<string> = new Set()
-  private chunkSize = 64  // Larger chunks
+  private chunkSize = 64
   private lights: { light: THREE.PointLight; fixture: THREE.Mesh; isOn: boolean; flickerPhase: number }[] = []
   private flickerTime = 0
-  private maxLights = 24
+  private maxLights = 32
   
   // Texture canvases
   private wallTexture: THREE.CanvasTexture | null = null
   private floorTexture: THREE.CanvasTexture | null = null
   private ceilingTexture: THREE.CanvasTexture | null = null
+
+  // Room tracking for connections
+  private rooms: Map<string, Room[]> = new Map()
 
   constructor(scene: THREE.Scene, config: GameModeConfig) {
     this.scene = scene
@@ -28,11 +55,8 @@ export class BackroomsGenerator {
   }
 
   private createTextures() {
-    // Create classic backrooms wallpaper texture
     this.wallTexture = this.createWallpaperTexture()
-    // Create floor tile texture
     this.floorTexture = this.createFloorTileTexture()
-    // Create ceiling panel texture
     this.ceilingTexture = this.createCeilingPanelTexture()
   }
 
@@ -42,7 +66,6 @@ export class BackroomsGenerator {
     canvas.height = 512
     const ctx = canvas.getContext('2d')!
 
-    // Base color - yellowish wallpaper
     const baseColor = this.config.wallColor
     const r = (baseColor >> 16) & 255
     const g = (baseColor >> 8) & 255
@@ -50,19 +73,19 @@ export class BackroomsGenerator {
     ctx.fillStyle = `rgb(${r}, ${g}, ${b})`
     ctx.fillRect(0, 0, 512, 512)
 
-    // Add vertical stripes pattern (classic backrooms wallpaper)
+    // Vertical stripes pattern
     ctx.fillStyle = `rgba(0, 0, 0, 0.08)`
     for (let x = 0; x < 512; x += 32) {
       ctx.fillRect(x, 0, 16, 512)
     }
 
-    // Add horizontal bands
+    // Horizontal bands
     ctx.fillStyle = `rgba(0, 0, 0, 0.05)`
     for (let y = 0; y < 512; y += 64) {
       ctx.fillRect(0, y, 512, 2)
     }
 
-    // Add subtle stains and wear
+    // Stains and wear
     ctx.fillStyle = `rgba(139, 90, 43, 0.15)`
     for (let i = 0; i < 20; i++) {
       const x = Math.random() * 512
@@ -73,7 +96,7 @@ export class BackroomsGenerator {
       ctx.fill()
     }
 
-    // Add water damage marks
+    // Water damage marks
     ctx.fillStyle = `rgba(80, 60, 40, 0.1)`
     for (let i = 0; i < 5; i++) {
       const x = Math.random() * 512
@@ -93,7 +116,6 @@ export class BackroomsGenerator {
     canvas.height = 512
     const ctx = canvas.getContext('2d')!
 
-    // Base carpet/tile color
     const baseColor = this.config.floorColor
     const r = (baseColor >> 16) & 255
     const g = (baseColor >> 8) & 255
@@ -118,7 +140,7 @@ export class BackroomsGenerator {
       ctx.stroke()
     }
 
-    // Add carpet-like noise texture
+    // Carpet-like noise
     for (let i = 0; i < 3000; i++) {
       const x = Math.random() * 512
       const y = Math.random() * 512
@@ -150,7 +172,6 @@ export class BackroomsGenerator {
     canvas.height = 512
     const ctx = canvas.getContext('2d')!
 
-    // Base ceiling color - off-white/cream
     const baseColor = this.config.ceilingColor
     const r = (baseColor >> 16) & 255
     const g = (baseColor >> 8) & 255
@@ -158,7 +179,7 @@ export class BackroomsGenerator {
     ctx.fillStyle = `rgb(${r}, ${g}, ${b})`
     ctx.fillRect(0, 0, 512, 512)
 
-    // Ceiling panel grid (drop ceiling style)
+    // Ceiling panel grid
     const panelSize = 128
     ctx.strokeStyle = `rgba(0, 0, 0, 0.3)`
     ctx.lineWidth = 4
@@ -191,7 +212,7 @@ export class BackroomsGenerator {
       }
     }
 
-    // Water stains on ceiling
+    // Water stains
     ctx.fillStyle = `rgba(120, 100, 70, 0.12)`
     for (let i = 0; i < 3; i++) {
       const x = Math.random() * 512
@@ -211,7 +232,6 @@ export class BackroomsGenerator {
 
   updateConfig(config: GameModeConfig) {
     this.config = config
-    // Recreate textures with new colors
     this.createTextures()
     this.updateMaterials()
   }
@@ -314,75 +334,248 @@ export class BackroomsGenerator {
     ceiling.userData.type = 'ceiling'
     this.scene.add(ceiling)
 
-    // Generate maze-like walls
+    // Generate room clusters
     const seed = this.hashCode(chunkKey)
     const random = this.seededRandom(seed)
+    
+    const chunkRooms = this.generateRoomCluster(chunkX, chunkZ, random)
+    this.rooms.set(chunkKey, chunkRooms)
 
-    // Create spacious rooms with strategic wall placements
-    for (let x = 0; x < this.chunkSize; x += ROOM_SIZE) {
-      for (let z = 0; z < this.chunkSize; z += ROOM_SIZE) {
-        const worldX = chunkX + x
-        const worldZ = chunkZ + z
-
-        // Main corridor walls - less dense, more open
-        if (random() > 0.7) {
-          // Full wall segment
-          this.createWall(worldX, worldZ, ROOM_SIZE, 0.3, false)
-        } else if (random() > 0.5) {
-          // Partial wall with doorway
-          const doorPos = random()
-          if (doorPos < 0.33) {
-            this.createWall(worldX + CORRIDOR_WIDTH, worldZ, ROOM_SIZE - CORRIDOR_WIDTH, 0.3, false)
-          } else if (doorPos < 0.66) {
-            this.createWall(worldX, worldZ, ROOM_SIZE - CORRIDOR_WIDTH, 0.3, false)
-          } else {
-            // Wall with center opening
-            this.createWall(worldX, worldZ, (ROOM_SIZE - CORRIDOR_WIDTH) / 2, 0.3, false)
-            this.createWall(worldX + ROOM_SIZE - (ROOM_SIZE - CORRIDOR_WIDTH) / 2, worldZ, (ROOM_SIZE - CORRIDOR_WIDTH) / 2, 0.3, false)
-          }
-        }
-
-        // Perpendicular walls
-        if (random() > 0.7) {
-          this.createWall(worldX, worldZ, 0.3, ROOM_SIZE, true)
-        } else if (random() > 0.5) {
-          const doorPos = random()
-          if (doorPos < 0.5) {
-            this.createWall(worldX, worldZ + CORRIDOR_WIDTH, 0.3, ROOM_SIZE - CORRIDOR_WIDTH, true)
-          } else {
-            this.createWall(worldX, worldZ, 0.3, ROOM_SIZE - CORRIDOR_WIDTH, true)
-          }
-        }
-
-        // Occasional support columns
-        if (random() > 0.85) {
-          this.createColumn(worldX + ROOM_SIZE / 2, worldZ + ROOM_SIZE / 2)
-        }
+    // Create walls for each room
+    chunkRooms.forEach(room => {
+      this.createRoomWalls(room, random)
+      
+      // Add column to larger rooms
+      if (room.hasColumn) {
+        this.createColumn(room.x + room.width / 2, room.z + room.depth / 2)
       }
-    }
+    })
 
-    // Add fluorescent lights on ceiling
+    // Add lights distributed across the chunk
     for (let x = LIGHT_SPACING / 2; x < this.chunkSize; x += LIGHT_SPACING) {
       for (let z = LIGHT_SPACING / 2; z < this.chunkSize; z += LIGHT_SPACING) {
-        if (this.lights.length < this.maxLights) {
+        if (this.lights.length < this.maxLights && random() > 0.3) {
           this.createLight(chunkX + x, chunkZ + z)
         }
       }
     }
   }
 
+  private generateRoomCluster(chunkX: number, chunkZ: number, random: () => number): Room[] {
+    const rooms: Room[] = []
+    const occupiedCells: Set<string> = new Set()
+    
+    // Grid cell size for room placement (prevents overlap)
+    const cellSize = 4
+    const gridWidth = Math.floor(this.chunkSize / cellSize)
+    
+    const isCellOccupied = (x: number, z: number, w: number, d: number): boolean => {
+      for (let gx = Math.floor(x / cellSize); gx < Math.floor((x + w) / cellSize); gx++) {
+        for (let gz = Math.floor(z / cellSize); gz < Math.floor((z + d) / cellSize); gz++) {
+          if (occupiedCells.has(`${gx},${gz}`)) return true
+        }
+      }
+      return false
+    }
+    
+    const markCellsOccupied = (x: number, z: number, w: number, d: number) => {
+      for (let gx = Math.floor(x / cellSize); gx < Math.floor((x + w) / cellSize); gx++) {
+        for (let gz = Math.floor(z / cellSize); gz < Math.floor((z + d) / cellSize); gz++) {
+          occupiedCells.add(`${gx},${gz}`)
+        }
+      }
+    }
+    
+    // Generate 4-8 rooms per chunk
+    const numRooms = 4 + Math.floor(random() * 5)
+    let attempts = 0
+    const maxAttempts = 100
+    
+    while (rooms.length < numRooms && attempts < maxAttempts) {
+      attempts++
+      
+      // Pick random room template
+      const templateType: RoomSize = random() < 0.4 ? 'small' : (random() < 0.7 ? 'medium' : 'large')
+      const template = ROOM_TEMPLATES[templateType]
+      
+      // Random position within chunk
+      const localX = Math.floor(random() * (this.chunkSize - template.width - 4)) + 2
+      const localZ = Math.floor(random() * (this.chunkSize - template.depth - 4)) + 2
+      
+      // Check if space is available
+      if (isCellOccupied(localX, localZ, template.width + 2, template.depth + 2)) {
+        continue
+      }
+      
+      // Create room
+      const room: Room = {
+        id: `${chunkX + localX},${chunkZ + localZ}`,
+        x: chunkX + localX,
+        z: chunkZ + localZ,
+        width: template.width,
+        depth: template.depth,
+        doorways: [],
+        hasColumn: templateType === 'large' && random() > 0.5
+      }
+      
+      // Generate doorways (1-4 based on room size)
+      const numDoorways = 1 + Math.floor(random() * template.doorways)
+      const sides: ('north' | 'south' | 'east' | 'west')[] = ['north', 'south', 'east', 'west']
+      
+      // Shuffle sides
+      for (let i = sides.length - 1; i > 0; i--) {
+        const j = Math.floor(random() * (i + 1));
+        [sides[i], sides[j]] = [sides[j], sides[i]]
+      }
+      
+      for (let i = 0; i < numDoorways; i++) {
+        const side = sides[i]
+        let position: number
+        
+        if (side === 'north' || side === 'south') {
+          position = DOORWAY_WIDTH + random() * (room.width - DOORWAY_WIDTH * 2)
+        } else {
+          position = DOORWAY_WIDTH + random() * (room.depth - DOORWAY_WIDTH * 2)
+        }
+        
+        room.doorways.push({ side, position })
+      }
+      
+      markCellsOccupied(localX, localZ, template.width + 2, template.depth + 2)
+      rooms.push(room)
+    }
+    
+    // Connect nearby rooms with additional doorways
+    this.connectNearbyRooms(rooms, random)
+    
+    return rooms
+  }
+
+  private connectNearbyRooms(rooms: Room[], random: () => number) {
+    // Find rooms that are adjacent and add connecting doorways
+    for (let i = 0; i < rooms.length; i++) {
+      for (let j = i + 1; j < rooms.length; j++) {
+        const roomA = rooms[i]
+        const roomB = rooms[j]
+        
+        // Check if rooms are adjacent (within 4 units)
+        const xOverlap = !(roomA.x + roomA.width + 4 < roomB.x || roomB.x + roomB.width + 4 < roomA.x)
+        const zOverlap = !(roomA.z + roomA.depth + 4 < roomB.z || roomB.z + roomB.depth + 4 < roomA.z)
+        
+        if (xOverlap && zOverlap && random() > 0.4) {
+          // Rooms are close enough to potentially connect
+          // Add matching doorways if they don't already have one on the connecting side
+          if (roomA.x + roomA.width <= roomB.x && roomB.x - (roomA.x + roomA.width) < 6) {
+            // roomA is west of roomB
+            if (!roomA.doorways.find(d => d.side === 'east')) {
+              const zOverlapStart = Math.max(roomA.z, roomB.z)
+              const zOverlapEnd = Math.min(roomA.z + roomA.depth, roomB.z + roomB.depth)
+              if (zOverlapEnd - zOverlapStart > DOORWAY_WIDTH * 2) {
+                const pos = (zOverlapStart + zOverlapEnd) / 2 - roomA.z
+                roomA.doorways.push({ side: 'east', position: pos })
+                roomB.doorways.push({ side: 'west', position: pos - (roomB.z - roomA.z) })
+              }
+            }
+          }
+          
+          if (roomA.z + roomA.depth <= roomB.z && roomB.z - (roomA.z + roomA.depth) < 6) {
+            // roomA is north of roomB
+            if (!roomA.doorways.find(d => d.side === 'south')) {
+              const xOverlapStart = Math.max(roomA.x, roomB.x)
+              const xOverlapEnd = Math.min(roomA.x + roomA.width, roomB.x + roomB.width)
+              if (xOverlapEnd - xOverlapStart > DOORWAY_WIDTH * 2) {
+                const pos = (xOverlapStart + xOverlapEnd) / 2 - roomA.x
+                roomA.doorways.push({ side: 'south', position: pos })
+                roomB.doorways.push({ side: 'north', position: pos - (roomB.x - roomA.x) })
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private createRoomWalls(room: Room, random: () => number) {
+    const wallThickness = 0.3
+    
+    // Create each wall with doorway cutouts
+    // North wall (z = room.z)
+    this.createWallWithDoorway(
+      room.x, room.z, room.width, wallThickness, false,
+      room.doorways.filter(d => d.side === 'north')
+    )
+    
+    // South wall (z = room.z + room.depth)
+    this.createWallWithDoorway(
+      room.x, room.z + room.depth - wallThickness, room.width, wallThickness, false,
+      room.doorways.filter(d => d.side === 'south')
+    )
+    
+    // West wall (x = room.x)
+    this.createWallWithDoorway(
+      room.x, room.z, wallThickness, room.depth, true,
+      room.doorways.filter(d => d.side === 'west')
+    )
+    
+    // East wall (x = room.x + room.width)
+    this.createWallWithDoorway(
+      room.x + room.width - wallThickness, room.z, wallThickness, room.depth, true,
+      room.doorways.filter(d => d.side === 'east')
+    )
+  }
+
+  private createWallWithDoorway(
+    x: number, z: number, width: number, depth: number, isVertical: boolean,
+    doorways: { side: string, position: number }[]
+  ) {
+    if (doorways.length === 0) {
+      // No doorway, create full wall
+      this.createWall(x, z, width, depth, isVertical)
+      return
+    }
+    
+    // Sort doorways by position
+    doorways.sort((a, b) => a.position - b.position)
+    
+    const wallLength = isVertical ? depth : width
+    let currentPos = 0
+    
+    for (const doorway of doorways) {
+      const doorStart = doorway.position - DOORWAY_WIDTH / 2
+      const doorEnd = doorway.position + DOORWAY_WIDTH / 2
+      
+      // Create wall segment before doorway
+      if (doorStart > currentPos) {
+        if (isVertical) {
+          this.createWall(x, z + currentPos, width, doorStart - currentPos, isVertical)
+        } else {
+          this.createWall(x + currentPos, z, doorStart - currentPos, depth, isVertical)
+        }
+      }
+      
+      currentPos = doorEnd
+    }
+    
+    // Create wall segment after last doorway
+    if (currentPos < wallLength) {
+      if (isVertical) {
+        this.createWall(x, z + currentPos, width, wallLength - currentPos, isVertical)
+      } else {
+        this.createWall(x + currentPos, z, wallLength - currentPos, depth, isVertical)
+      }
+    }
+  }
+
   private createWall(x: number, z: number, width: number, depth: number, isVertical: boolean) {
+    if (width <= 0 || depth <= 0) return
+    
     const geometry = isVertical 
-      ? new THREE.BoxGeometry(depth, WALL_HEIGHT, width)
+      ? new THREE.BoxGeometry(width, WALL_HEIGHT, depth)
       : new THREE.BoxGeometry(width, WALL_HEIGHT, depth)
     const material = this.createWallMaterial()
     const wall = new THREE.Mesh(geometry, material)
     
-    if (isVertical) {
-      wall.position.set(x + depth / 2, WALL_HEIGHT / 2, z + width / 2)
-    } else {
-      wall.position.set(x + width / 2, WALL_HEIGHT / 2, z + depth / 2)
-    }
+    wall.position.set(x + width / 2, WALL_HEIGHT / 2, z + depth / 2)
     
     wall.userData.type = 'wall'
     wall.userData.isCollider = true
@@ -411,12 +604,11 @@ export class BackroomsGenerator {
     fixture.position.set(x, WALL_HEIGHT - 0.08, z)
     this.scene.add(fixture)
 
-    // Point light with much larger range
+    // Point light with large range
     const light = new THREE.PointLight(this.config.lightColor, this.config.lightIntensity, 50)
     light.position.set(x, WALL_HEIGHT - 0.4, z)
     this.scene.add(light)
     
-    // Store light data for flickering
     this.lights.push({ 
       light, 
       fixture, 
@@ -430,23 +622,19 @@ export class BackroomsGenerator {
 
     this.lights.forEach((lightData, index) => {
       if (this.config.lightFlicker) {
-        // Horror mode: Some lights randomly turn off, others flicker
         const flickerValue = Math.sin(this.flickerTime * 8 + lightData.flickerPhase) * 
                            Math.sin(this.flickerTime * 13 + index) *
                            Math.sin(this.flickerTime * 3)
         
-        // Chance for light to turn off completely
         const offThreshold = Math.sin(this.flickerTime * 0.5 + lightData.flickerPhase * 2)
         
         if (offThreshold > 0.7) {
-          // Light turns off
           lightData.light.intensity = 0
           if (lightData.fixture.material instanceof THREE.MeshBasicMaterial) {
             lightData.fixture.material.opacity = 0.1
           }
           lightData.isOn = false
         } else {
-          // Light flickers
           const intensity = this.config.lightIntensity * (0.7 + flickerValue * 0.3 + Math.random() * 0.1)
           lightData.light.intensity = Math.max(0.2, intensity)
           if (lightData.fixture.material instanceof THREE.MeshBasicMaterial) {
@@ -455,7 +643,6 @@ export class BackroomsGenerator {
           lightData.isOn = true
         }
       } else {
-        // Steady lights for Aura/Goofy modes
         lightData.light.intensity = this.config.lightIntensity
         if (lightData.fixture.material instanceof THREE.MeshBasicMaterial) {
           lightData.fixture.material.opacity = 0.95

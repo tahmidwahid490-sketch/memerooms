@@ -9,6 +9,7 @@ interface GameHUDProps {
   mode: GameMode
   bhopMultiplier: number
   isPaused: boolean
+  eventName?: string | null
   onPause: () => void
   onResume: () => void
   onQuit: () => void
@@ -20,6 +21,7 @@ export function GameHUD({
   mode,
   bhopMultiplier,
   isPaused,
+  eventName,
   onPause,
   onResume,
   onQuit
@@ -78,6 +80,29 @@ export function GameHUD({
               style={{ color: config.uiAccentColor }}
             >
               {bhopMultiplier.toFixed(2)}x
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Event Indicator - Below Score */}
+      {eventName && (
+        <div 
+          className="absolute top-24 left-1/2 -translate-x-1/2"
+          style={{ fontFamily: config.fontFamily }}
+        >
+          <div 
+            className="px-6 py-2 rounded-xl backdrop-blur-md border animate-pulse"
+            style={{ 
+              backgroundColor: `${config.uiAccentColor}30`,
+              borderColor: config.uiAccentColor
+            }}
+          >
+            <div 
+              className="text-sm md:text-base font-bold text-center"
+              style={{ color: config.uiAccentColor }}
+            >
+              {eventName}
             </div>
           </div>
         </div>

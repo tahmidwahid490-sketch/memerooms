@@ -2,10 +2,11 @@
 
 import { useRef, useCallback } from 'react'
 import * as THREE from 'three'
-import { GameMode, GAME_MODE_CONFIGS, PlayerState, CustomEntitySettings } from '@/lib/game/types'
+import { GameMode, GameModeConfig, GAME_MODE_CONFIGS, PlayerState, CustomEntitySettings } from '@/lib/game/types'
 import { BackroomsGenerator } from '@/lib/game/backrooms'
 import { EntityManager } from '@/lib/game/entities'
 import { PlayerController } from '@/lib/game/player'
+import { GameEventSystem } from '@/lib/game/events'
 import { incrementGamesStarted, addPlayTime, addHighScore } from '@/lib/game/storage'
 
 interface GameEngineProps {
@@ -16,6 +17,8 @@ interface GameEngineProps {
   onHealthChange: (health: number) => void
   onPlayerStateChange: (state: PlayerState) => void
   onGameOver: (finalScore: number) => void
+  onEventChange?: (eventName: string | null) => void
+  onConfigChange?: (config: GameModeConfig) => void
   customEntitySettings?: CustomEntitySettings
 }
 
@@ -27,6 +30,8 @@ export function useGameEngine({
   onHealthChange,
   onPlayerStateChange,
   onGameOver,
+  onEventChange,
+  onConfigChange,
   customEntitySettings,
 }: GameEngineProps) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -46,6 +51,8 @@ export function useGameEngine({
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
   const audioSourceRef = useRef<AudioBufferSourceNode | null>(null)
+  const eventSystemRef = useRef<GameEventSystem | null>(null)
+  const currentConfigRef = useRef<GameModeConfig>(GAME_MODE_CONFIGS[mode])
 
   const initScene = useCallback(() => {
     if (!containerRef.current || isInitializedRef.current) return
@@ -112,6 +119,30 @@ export function useGameEngine({
     // Player controller
     const player = new PlayerController(camera)
     playerRef.current = player
+
+    // Initialize event system
+    const eventSystem = new GameEventSystem(
+      currentModeRef.current,
+      (newConfig, eventName) => {
+        currentConfigRef.current = newConfig
+        backrooms.updateConfig(newConfig)
+        entities.updateConfig(newConfig)
+        
+        // Update fog and background
+        if (scene.fog instanceof THREE.Fog) {
+          scene.fog.color.setHex(newConfig.fogColor)
+          scene.fog.near = newConfig.fogNear
+          scene.fog.far = newConfig.fogFar
+        }
+        if (scene.background instanceof THREE.Color) {
+          scene.background.setHex(newConfig.fogColor)
+        }
+        
+        onEventChange?.(eventName)
+        onConfigChange?.(newConfig)
+      }
+    )
+    eventSystemRef.current = eventSystem
 
     // Set colliders and position player safely away from walls
     const colliders = backrooms.getColliders()
@@ -181,6 +212,11 @@ export function useGameEngine({
     lastTimeRef.current = currentTime
 
     if (!isPausedRef.current && playerRef.current && backroomsRef.current && entitiesRef.current) {
+      // Update event system
+      if (eventSystemRef.current) {
+        eventSystemRef.current.update(deltaTime)
+      }
+
       const config = GAME_MODE_CONFIGS[currentModeRef.current]
 
       // Update player
@@ -297,6 +333,7 @@ export function useGameEngine({
     backroomsRef.current = null
     entitiesRef.current = null
     playerRef.current = null
+    eventSystemRef.current = null
     isInitializedRef.current = false
     scoreRef.current = 0
   }, [])
